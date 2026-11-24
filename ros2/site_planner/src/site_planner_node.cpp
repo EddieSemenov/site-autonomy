@@ -1,0 +1,241 @@
+// site_planner_node: plans the inspection route through BIM-derived viewpoints and publishes it.
+//
+// Publishes
+//   /map                 nav_msgs/OccupancyGrid   (transient local, for RViz and other nodes)
+//   /plan                nav_msgs/Path            mission route, or a path to the last clicked goal
+//   /viewpoints          visualization_msgs/MarkerArray
+// Subscribes
+//   /goal_pose           geometry_msgs/PoseStamped  (RViz "2D Goal Pose"): plan from the current start to it
+//   /initialpose         geometry_msgs/PoseWithCovarianceStamped (RViz "2D Pose Estimate"): set the start
+// Parameters
+//   map_yaml (string), mission_csv (string, optional), inflation_radius (double, m), frame_id (string)
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "site_planner/grid_planner.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
+
+using site_planner::Grid;
+using site_planner::Point2;
+
+class SitePlannerNode : public rclcpp::Node
+{
+public:
+  SitePlannerNode()
+  : Node("site_planner")
+  {
+    const auto map_yaml = declare_parameter<std::string>("map_yaml", "");
+    const auto mission_csv = declare_parameter<std::string>("mission_csv", "");
+    inflation_ = declare_parameter<double>("inflation_radius", 0.4);
+    frame_ = declare_parameter<std::string>("frame_id", "map");
+    if (map_yaml.empty()) {
+      throw std::runtime_error("parameter map_yaml is required");
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    grid_ = Grid::load_map_yaml(map_yaml);
+    inflated_ = grid_.inflated(inflation_);
+    RCLCPP_INFO(get_logger(), "map %dx%d @ %.3f m, inflated by %.2f m in %.0f ms",
+      grid_.width(), grid_.height(), grid_.resolution(), inflation_, ms_since(t0));
+
+    const auto latched = rclcpp::QoS(1).transient_local().reliable();
+    map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("map", latched);
+    path_pub_ = create_publisher<nav_msgs::msg::Path>("plan", latched);
+    marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("viewpoints", latched);
+    goal_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+      "goal_pose", 10, [this](geometry_msgs::msg::PoseStamped::SharedPtr m) {on_goal(*m);});
+    start_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      "initialpose", 10, [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m) {
+        start_ = {m->pose.pose.position.x, m->pose.pose.position.y};
+        RCLCPP_INFO(get_logger(), "start set to (%.2f, %.2f)", start_.x, start_.y);
+      });
+
+    publish_map();
+    if (!mission_csv.empty()) {
+      waypoints_ = site_planner::load_waypoints_csv(mission_csv);
+      if (!waypoints_.empty()) {
+        start_ = {waypoints_.front().x, waypoints_.front().y};
+      }
+      plan_mission();
+      publish_markers();
+    }
+    // republish every 2 s so late-joining or volatile subscribers (e.g. RViz with default QoS) still get everything
+    timer_ = create_wall_timer(std::chrono::seconds(2), [this]() {
+        publish_map();
+        if (!last_path_.poses.empty()) {path_pub_->publish(last_path_);}
+        if (!waypoints_.empty()) {publish_markers();}
+      });
+  }
+
+private:
+  static double ms_since(std::chrono::steady_clock::time_point t0)
+  {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  }
+
+  void publish_map()
+  {
+    nav_msgs::msg::OccupancyGrid msg;
+    msg.header.frame_id = frame_;
+    msg.header.stamp = now();
+    msg.info.resolution = static_cast<float>(grid_.resolution());
+    msg.info.width = static_cast<uint32_t>(grid_.width());
+    msg.info.height = static_cast<uint32_t>(grid_.height());
+    msg.info.origin.position.x = grid_.origin_x();
+    msg.info.origin.position.y = grid_.origin_y();
+    msg.info.origin.orientation.w = 1.0;
+    msg.data.resize(grid_.data().size());
+    // 100 = obstacle, 50 = inside the inflation margin, 0 = free (row-major from the bottom, as ROS expects)
+    for (std::size_t i = 0; i < msg.data.size(); ++i) {
+      msg.data[i] = grid_.data()[i] ? 100 : (inflated_.data()[i] ? 50 : 0);
+    }
+    map_pub_->publish(msg);
+  }
+
+  // one pose every `stride` grid cells (default 4 = 20 cm) keeps the message small; always keeps the last point
+  static std::vector<Point2> decimate(const std::vector<Point2> & in, std::size_t stride = 4)
+  {
+    std::vector<Point2> out;
+    for (std::size_t i = 0; i < in.size(); i += stride) {out.push_back(in[i]);}
+    if (!in.empty() && (in.size() - 1) % stride != 0) {out.push_back(in.back());}
+    return out;
+  }
+
+  nav_msgs::msg::Path to_path_msg(const std::vector<Point2> & pts_full)
+  {
+    const auto pts = decimate(pts_full);
+    nav_msgs::msg::Path path;
+    path.header.frame_id = frame_;
+    path.header.stamp = now();
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header = path.header;
+      ps.pose.position.x = pts[i].x;
+      ps.pose.position.y = pts[i].y;
+      // heading along the path (yaw about z)
+      const auto & a = pts[i];
+      const auto & b = pts[std::min(i + 1, pts.size() - 1)];
+      const auto & c = pts[i > 0 ? i - 1 : 0];
+      const double yaw = (i + 1 < pts.size()) ? std::atan2(b.y - a.y, b.x - a.x) : std::atan2(a.y - c.y, a.x - c.x);
+      ps.pose.orientation.z = std::sin(yaw / 2.0);
+      ps.pose.orientation.w = std::cos(yaw / 2.0);
+      path.poses.push_back(ps);
+    }
+    return path;
+  }
+
+  void plan_mission()
+  {
+    std::vector<Point2> pts;
+    for (const auto & w : waypoints_) {pts.push_back({w.x, w.y});}
+    const auto t0 = std::chrono::steady_clock::now();
+    double len = 0.0;
+    std::vector<int> skipped;
+    const auto route = site_planner::plan_route(inflated_, pts, &len, &skipped);
+    RCLCPP_INFO(get_logger(), "mission: %zu viewpoints, route %.1f m (%zu poses), planned in %.0f ms, %zu legs skipped",
+      waypoints_.size(), len, route.size(), ms_since(t0), skipped.size());
+    for (int s : skipped) {
+      RCLCPP_WARN(get_logger(), "no path to viewpoint %d (%s)", s, waypoints_[s].id.c_str());
+    }
+    last_path_ = to_path_msg(route);
+    path_pub_->publish(last_path_);
+  }
+
+  void on_goal(const geometry_msgs::msg::PoseStamped & goal)
+  {
+    const Point2 g{goal.pose.position.x, goal.pose.position.y};
+    const auto s = inflated_.nearest_free(inflated_.to_cell(start_));
+    const auto e = inflated_.nearest_free(inflated_.to_cell(g), 4);
+    if (!s || !e) {
+      RCLCPP_WARN(get_logger(), "start or goal is inside an obstacle");
+      return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    site_planner::PlanStats st;
+    const auto cells = site_planner::astar(inflated_, *s, *e, &st);
+    if (cells.empty()) {
+      RCLCPP_WARN(get_logger(), "no path from (%.2f, %.2f) to (%.2f, %.2f)", start_.x, start_.y, g.x, g.y);
+      return;
+    }
+    std::vector<Point2> pts;
+    for (const auto & c : cells) {pts.push_back(inflated_.to_world(c));}
+    RCLCPP_INFO(get_logger(), "goal (%.2f, %.2f): %.1f m, %zu cells expanded, %.1f ms",
+      g.x, g.y, st.length_m, st.expanded, ms_since(t0));
+    last_path_ = to_path_msg(pts);
+    path_pub_->publish(last_path_);
+    start_ = g;  // next click plans on from here
+  }
+
+  void publish_markers()
+  {
+    visualization_msgs::msg::MarkerArray arr;
+    for (std::size_t i = 0; i < waypoints_.size(); ++i) {
+      visualization_msgs::msg::Marker m;
+      m.header.frame_id = frame_;
+      m.header.stamp = now();
+      m.ns = "viewpoints";
+      m.id = static_cast<int>(i);
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = waypoints_[i].x;
+      m.pose.position.y = waypoints_[i].y;
+      m.pose.position.z = 0.15;
+      m.pose.orientation.w = 1.0;
+      m.scale.x = m.scale.y = m.scale.z = 0.3;
+      m.color.r = 0.1f;
+      m.color.g = 0.4f;
+      m.color.b = 1.0f;
+      m.color.a = 1.0f;
+      arr.markers.push_back(m);
+      // order label
+      visualization_msgs::msg::Marker t = m;
+      t.ns = "order";
+      t.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+      t.text = std::to_string(i);
+      t.pose.position.z = 0.6;
+      t.scale.x = t.scale.y = 0.0;
+      t.scale.z = 0.4;
+      t.color.r = t.color.g = t.color.b = 1.0f;
+      arr.markers.push_back(t);
+    }
+    marker_pub_->publish(arr);
+  }
+
+  Grid grid_;
+  Grid inflated_;
+  double inflation_ = 0.4;
+  std::string frame_ = "map";
+  std::vector<site_planner::Waypoint> waypoints_;
+  Point2 start_{0.0, 0.0};
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr map_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr goal_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr start_sub_;
+  rclcpp::TimerBase::SharedPtr timer_;
+  nav_msgs::msg::Path last_path_;
+};
+
+int main(int argc, char ** argv)
+{
+  rclcpp::init(argc, argv);
+  try {
+    rclcpp::spin(std::make_shared<SitePlannerNode>());
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(rclcpp::get_logger("site_planner"), "%s", e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
+  rclcpp::shutdown();
+  return 0;
+}

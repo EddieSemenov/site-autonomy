@@ -1,6 +1,7 @@
 import csv, numpy as np, matplotlib.pyplot as plt
 from pxr import Usd, UsdGeom
 RES, INFLATE = 0.05, 0.40   # 5 cm cells, ~Spot half-width clearance
+CROP = (-1.0, 19.0, -1.0, 27.0)   # cropped scene extent (keep in sync with crop_site.py); None = whole floor
 rows = list(csv.DictReader(open("assets/elements.csv")))
 slab = next(r for r in rows if r["storey"] == "L01" and r["type"] == "IfcSlab")
 x0, y0, x1, y1 = (float(slab[k]) for k in ("minx", "miny", "maxx", "maxy"))
@@ -18,6 +19,7 @@ for a, b, c in top:   # barycentric point-in-triangle test for every cell centre
     l1 = ((b[1] - c[1]) * (gx - c[0]) + (c[0] - b[0]) * (gy - c[1])) / d
     l2 = ((c[1] - a[1]) * (gx - c[0]) + (a[0] - c[0]) * (gy - c[1])) / d
     floor |= (l1 >= -1e-6) & (l2 >= -1e-6) & (1 - l1 - l2 >= -1e-6)
+if CROP: floor &= (gx >= CROP[0]) & (gx <= CROP[1]) & (gy >= CROP[2]) & (gy <= CROP[3])   # cropped scene edge
 floor[[0, -1], :] = False; floor[:, [0, -1]] = False   # grid border counts as an edge
 
 # 2. obstacles: off-slab cells plus L01 columns and walls

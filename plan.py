@@ -53,12 +53,16 @@ def astar(s, g):
     while cur is not None: path.append(cur); cur = came[cur]
     return path[::-1]
 
-t0 = time.time(); route, length = [], 0.0
+t0 = time.time(); route, length, export = [], 0.0, []
 for a, b in zip(order, order[1:]):
     p = astar(cell(*P[a]), cell(*P[b]))
     if p is None: print("no path", a, b); continue
     route += p; length += sum(math.dist(p[k], p[k+1]) for k in range(len(p) - 1)) * RES
-mission = dict(zone=ZONE, targets=[T[k] for k in order], path=[xy(c) for c in route[::10]])
+    # every 10th cell (0.5 m), but always keep the leg's start and end: those are the viewpoints,
+    # and dropping them cuts the corner at each viewpoint by up to a quarter of a metre
+    leg = p[::10] if p[-1] == p[::10][-1] else p[::10] + [p[-1]]
+    export += leg if not export or export[-1] != leg[0] else leg[1:]
+mission = dict(zone=ZONE, targets=[T[k] for k in order], path=[xy(c) for c in export])
 json.dump(mission, open("assets/mission.json", "w"), indent=1)
 print(f"{len(T)} targets, route {length:.0f} m, ~{length/0.8/60:.1f} min at 0.8 m/s, planned in {time.time()-t0:.1f} s")
 

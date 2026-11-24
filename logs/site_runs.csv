@@ -1,0 +1,9 @@
+run,seed,objects,fence,status,targets,passed,coverage_pct,detours,replan_calls,body_contacts,time_s,nominal_m,travelled_m,extra_m,cte_mean_m,cte_max_m,plan_ms_total,safety_stop_s,recoveries
+site_seed1_fence,1,16,True,completed,23,20,87.0,6,71,0,180.1,95.4,93.7,-1.7,0.061,0.249,549.1,0.0,0
+site_seed1_fence,1,16,True,completed,23,21,91.3,5,11,0,163.8,95.4,95.1,-0.4,0.058,0.226,221.3,0.0,0
+site_seed1_fence,1,16,True,completed,23,23,100.0,3,5,0,157.0,96.7,96.0,-0.7,0.056,0.224,172.8,0.0,0
+site_seed1_fence,1,24,True,completed,23,21,91.3,9,31,0,203.4,96.7,100.0,3.3,0.06,0.202,769.3,0.0,0
+site_seed1_clean,1,0,False,completed,23,23,100.0,0,0,0,121.5,96.7,94.3,-2.4,0.05,0.162,0.0,0.0,0
+site_seed1,1,22,False,completed,23,22,95.7,9,23,0,186.0,96.7,97.1,0.4,0.063,0.212,485.6,0.0,0
+site_seed2,2,22,False,completed,23,20,87.0,14,42,0,235.9,96.7,101.8,5.1,0.061,0.182,973.1,0.7,1
+site_seed3,3,22,False,completed,23,23,100.0,4,10,0,156.9,96.7,95.2,-1.5,0.058,0.193,248.5,0.0,0

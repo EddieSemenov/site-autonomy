@@ -1,0 +1,2 @@
+run,seed,barrier,status,targets,passed,coverage_pct,detours,replan_calls,barrier_detected,time_s,nominal_m,travelled_m,extra_m,cte_mean_m,cte_max_m,plan_ms_total,lookahead,vp_lookahead,vp_speed,vmax,wmax
+seed1,1,True,completed,23,21,91.3,1,30,True,159.6,95.4,98.4,3.0,0.07,0.294,198.2,1.0,0.4,0.3,1.0,0.8

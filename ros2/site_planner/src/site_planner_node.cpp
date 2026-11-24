@@ -38,6 +38,9 @@ public:
     const auto mission_csv = declare_parameter<std::string>("mission_csv", "");
     inflation_ = declare_parameter<double>("inflation_radius", 0.4);
     frame_ = declare_parameter<std::string>("frame_id", "map");
+    // display-only settings: keep messages small (some DDS setups, e.g. Fast DDS under WSL, drop large messages)
+    display_res_ = declare_parameter<double>("map_display_resolution", 0.25);
+    path_stride_ = static_cast<std::size_t>(declare_parameter<int>("path_stride", 10));
     if (map_yaml.empty()) {
       throw std::runtime_error("parameter map_yaml is required");
     }
@@ -85,19 +88,27 @@ private:
 
   void publish_map()
   {
+    // downsample for display: each output cell = worst of the k x k block (obstacle > inflation margin > free)
+    const int k = std::max(1, static_cast<int>(std::lround(display_res_ / grid_.resolution())));
+    const int w = (grid_.width() + k - 1) / k;
+    const int h = (grid_.height() + k - 1) / k;
     nav_msgs::msg::OccupancyGrid msg;
     msg.header.frame_id = frame_;
     msg.header.stamp = now();
-    msg.info.resolution = static_cast<float>(grid_.resolution());
-    msg.info.width = static_cast<uint32_t>(grid_.width());
-    msg.info.height = static_cast<uint32_t>(grid_.height());
-    msg.info.origin.position.x = grid_.origin_x();
-    msg.info.origin.position.y = grid_.origin_y();
+    msg.info.resolution = static_cast<float>(grid_.resolution() * k);
+    msg.info.width = static_cast<uint32_t>(w);
+    msg.info.height = static_cast<uint32_t>(h);
+    // grid cell centres sit on the original origin; shift by half a fine cell so the coarse cells line up
+    msg.info.origin.position.x = grid_.origin_x() - 0.5 * grid_.resolution();
+    msg.info.origin.position.y = grid_.origin_y() - 0.5 * grid_.resolution();
     msg.info.origin.orientation.w = 1.0;
-    msg.data.resize(grid_.data().size());
-    // 100 = obstacle, 50 = inside the inflation margin, 0 = free (row-major from the bottom, as ROS expects)
-    for (std::size_t i = 0; i < msg.data.size(); ++i) {
-      msg.data[i] = grid_.data()[i] ? 100 : (inflated_.data()[i] ? 50 : 0);
+    msg.data.assign(static_cast<std::size_t>(w) * h, 0);
+    for (int r = 0; r < grid_.height(); ++r) {
+      for (int c = 0; c < grid_.width(); ++c) {
+        const int8_t v = grid_.occupied({r, c}) ? 100 : (inflated_.occupied({r, c}) ? 50 : 0);
+        auto & out = msg.data[static_cast<std::size_t>(r / k) * w + c / k];
+        if (v > out) {out = v;}
+      }
     }
     map_pub_->publish(msg);
   }
@@ -113,7 +124,7 @@ private:
 
   nav_msgs::msg::Path to_path_msg(const std::vector<Point2> & pts_full)
   {
-    const auto pts = decimate(pts_full);
+    const auto pts = decimate(pts_full, path_stride_);
     nav_msgs::msg::Path path;
     path.header.frame_id = frame_;
     path.header.stamp = now();
@@ -214,6 +225,8 @@ private:
   Grid grid_;
   Grid inflated_;
   double inflation_ = 0.4;
+  double display_res_ = 0.25;
+  std::size_t path_stride_ = 10;
   std::string frame_ = "map";
   std::vector<site_planner::Waypoint> waypoints_;
   Point2 start_{0.0, 0.0};

@@ -85,6 +85,13 @@ std::vector<Point2> plan_route(
   const Grid & inflated, const std::vector<Point2> & waypoints,
   double * total_length_m = nullptr, std::vector<int> * skipped_legs = nullptr);
 
+// Visiting order: nearest neighbour from waypoint 0, then 2-opt (Euclidean distances, start fixed).
+std::vector<int> order_waypoints(const std::vector<Point2> & pts);
+double tour_length(const std::vector<Point2> & pts, const std::vector<int> & order);
+
+// Ramer-Douglas-Peucker: indices of the points that survive simplification (the route's corners).
+std::vector<std::size_t> simplify(const std::vector<Point2> & pts, double tolerance_m);
+
 // Load "id,x,y,yaw" CSV (header line first). Returns (id, x, y, yaw) tuples.
 struct Waypoint
 {

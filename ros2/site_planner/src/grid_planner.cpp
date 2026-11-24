@@ -249,6 +249,85 @@ std::vector<Point2> plan_route(
   return route;
 }
 
+double tour_length(const std::vector<Point2> & pts, const std::vector<int> & order)
+{
+  double L = 0.0;
+  for (std::size_t i = 1; i < order.size(); ++i) {
+    L += std::hypot(pts[order[i]].x - pts[order[i - 1]].x, pts[order[i]].y - pts[order[i - 1]].y);
+  }
+  return L;
+}
+
+std::vector<int> order_waypoints(const std::vector<Point2> & pts)
+{
+  const int n = static_cast<int>(pts.size());
+  std::vector<int> order;
+  if (n == 0) {return order;}
+  const auto d = [&](int a, int b) {return std::hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);};
+  std::vector<bool> used(n, false);
+  order.push_back(0);
+  used[0] = true;
+  for (int step = 1; step < n; ++step) {  // nearest neighbour
+    int best = -1;
+    double bd = std::numeric_limits<double>::infinity();
+    for (int j = 0; j < n; ++j) {
+      if (!used[j] && d(order.back(), j) < bd) {bd = d(order.back(), j); best = j;}
+    }
+    used[best] = true;
+    order.push_back(best);
+  }
+  bool better = true;  // 2-opt (open tour, first point fixed)
+  while (better) {
+    better = false;
+    for (int a = 1; a < n - 1; ++a) {
+      for (int b = a + 1; b < n; ++b) {
+        const double before = d(order[a - 1], order[a]) + (b + 1 < n ? d(order[b], order[b + 1]) : 0.0);
+        const double after = d(order[a - 1], order[b]) + (b + 1 < n ? d(order[a], order[b + 1]) : 0.0);
+        if (after < before - 1e-9) {
+          std::reverse(order.begin() + a, order.begin() + b + 1);
+          better = true;
+        }
+      }
+    }
+  }
+  return order;
+}
+
+namespace
+{
+void rdp(const std::vector<Point2> & p, std::size_t i0, std::size_t i1, double tol, std::vector<bool> & keep)
+{
+  if (i1 <= i0 + 1) {return;}
+  const double ax = p[i0].x, ay = p[i0].y, bx = p[i1].x, by = p[i1].y;
+  const double len = std::hypot(bx - ax, by - ay);
+  double dmax = -1.0;
+  std::size_t imax = i0;
+  for (std::size_t i = i0 + 1; i < i1; ++i) {
+    const double dist = len < 1e-12 ? std::hypot(p[i].x - ax, p[i].y - ay) :
+      std::abs((bx - ax) * (ay - p[i].y) - (ax - p[i].x) * (by - ay)) / len;
+    if (dist > dmax) {dmax = dist; imax = i;}
+  }
+  if (dmax > tol) {
+    keep[imax] = true;
+    rdp(p, i0, imax, tol, keep);
+    rdp(p, imax, i1, tol, keep);
+  }
+}
+}  // namespace
+
+std::vector<std::size_t> simplify(const std::vector<Point2> & pts, double tolerance_m)
+{
+  std::vector<std::size_t> out;
+  if (pts.empty()) {return out;}
+  std::vector<bool> keep(pts.size(), false);
+  keep.front() = keep.back() = true;
+  rdp(pts, 0, pts.size() - 1, tolerance_m, keep);
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    if (keep[i]) {out.push_back(i);}
+  }
+  return out;
+}
+
 std::vector<Waypoint> load_waypoints_csv(const std::string & path)
 {
   std::ifstream f(path);

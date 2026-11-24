@@ -68,6 +68,22 @@ static void test_world_roundtrip()
   CHECK(std::abs(q.y - p.y) <= 0.025 + 1e-9);
 }
 
+static void test_ordering_and_simplify()
+{
+  // points on a line given out of order: optimal visiting order is along the line
+  std::vector<Point2> pts{{0, 0}, {3, 0}, {1, 0}, {4, 0}, {2, 0}};
+  auto order = site_planner::order_waypoints(pts);
+  CHECK(order.front() == 0);
+  CHECK(std::abs(site_planner::tour_length(pts, order) - 4.0) < 1e-9);
+  // an L-shaped polyline has exactly three corners (start, bend, end)
+  std::vector<Point2> l;
+  for (int i = 0; i <= 10; ++i) {l.push_back({i * 0.1, 0.0});}
+  for (int i = 1; i <= 10; ++i) {l.push_back({1.0, i * 0.1});}
+  auto keep = site_planner::simplify(l, 0.01);
+  CHECK(keep.size() == 3);
+  CHECK(keep[1] == 10);
+}
+
 // Optional: plan the real mission if the exported map is passed on the command line.
 static void test_real_mission(const std::string & yaml, const std::string & csv)
 {
@@ -79,8 +95,13 @@ static void test_real_mission(const std::string & yaml, const std::string & csv)
   double len = 0.0;
   std::vector<int> skipped;
   auto route = site_planner::plan_route(inf, pts, &len, &skipped);
-  std::printf("real mission: %zu viewpoints, route %.1f m, %zu points, %zu legs skipped\n",
-    wps.size(), len, route.size(), skipped.size());
+  std::printf("real mission: %zu viewpoints, route %.1f m, %zu points, %zu legs skipped, %zu corners\n",
+    wps.size(), len, route.size(), skipped.size(), site_planner::simplify(route, 0.1).size());
+  auto order = site_planner::order_waypoints(pts);
+  std::vector<int> csv_order(pts.size());
+  for (std::size_t i = 0; i < pts.size(); ++i) {csv_order[i] = static_cast<int>(i);}
+  std::printf("ordering (straight-line tour): C++ NN+2-opt %.1f m vs CSV order %.1f m\n",
+    site_planner::tour_length(pts, order), site_planner::tour_length(pts, csv_order));
   CHECK(skipped.empty());
   CHECK(len > 80.0 && len < 120.0);
 }
@@ -92,6 +113,7 @@ int main(int argc, char ** argv)
   test_wall_detour_and_blocked();
   test_inflation();
   test_world_roundtrip();
+  test_ordering_and_simplify();
   if (argc >= 3) {test_real_mission(argv[1], argv[2]);}
   std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;

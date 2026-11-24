@@ -1,0 +1,19 @@
+{
+ "distance_m": 94.3,
+ "odo_err_final_m": 0.868,
+ "odo_err_max_m": 1.424,
+ "odo_heading_err_final_deg": 2.98,
+ "bim_err_rmse_m": 0.022,
+ "bim_err_max_m": 0.076,
+ "bim_heading_err_max_deg": 0.92,
+ "columns_seen": 23,
+ "columns_total": 23,
+ "deviations_true": 5,
+ "flagged": 4,
+ "tp": 4,
+ "fp": 0,
+ "fn": 1,
+ "precision": 1.0,
+ "recall": 0.8,
+ "dev_magnitude_err_mm": 8.8
+}

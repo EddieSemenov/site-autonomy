@@ -1,0 +1,38 @@
+[
+ {
+  "dev_cm": 2.0,
+  "filter_recall": 0.0,
+  "filter_false_alarms": 0,
+  "filter_rmse_cm": 1.32,
+  "graph_recall": 0.03,
+  "graph_false_alarms": 0,
+  "graph_rmse_cm": 0.94
+ },
+ {
+  "dev_cm": 3.0,
+  "filter_recall": 0.35,
+  "filter_false_alarms": 0,
+  "filter_rmse_cm": 1.41,
+  "graph_recall": 0.82,
+  "graph_false_alarms": 0,
+  "graph_rmse_cm": 0.95
+ },
+ {
+  "dev_cm": 4.0,
+  "filter_recall": 0.9,
+  "filter_false_alarms": 0,
+  "filter_rmse_cm": 1.54,
+  "graph_recall": 1.0,
+  "graph_false_alarms": 0,
+  "graph_rmse_cm": 0.95
+ },
+ {
+  "dev_cm": 5.0,
+  "filter_recall": 0.97,
+  "filter_false_alarms": 0,
+  "filter_rmse_cm": 1.69,
+  "graph_recall": 1.0,
+  "graph_false_alarms": 0,
+  "graph_rmse_cm": 0.96
+ }
+]

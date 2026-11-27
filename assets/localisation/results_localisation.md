@@ -54,3 +54,22 @@ Deviations: 4 of 5 flagged, 0 false alarms, deviation size estimated within 9 mm
 - Two-pass estimation: refit the pose without the columns flagged on the first pass, so deviations stop leaking into the pose (should raise recall at 3 cm).
 - Robust weighting (Huber) instead of a hard inlier threshold.
 - Run it live in Isaac with a simulated lidar, replacing ground-truth pose in `site_demo.py`.
+
+## Update: pose-graph back end (graph_slam.py, 27 Nov)
+
+Graph-based SLAM (Grisetti et al., 2010) with a construction twist. Nodes are the robot's keyframe poses and the as-built position of every column. Edges are odometry, column sightings, and a BIM prior on each column (1 cm) under a robust Cauchy loss. The whole graph is solved at once (sparse least squares). The BIM priors are absolute anchors, so no loop closures are needed. A column built in the wrong place breaks its prior instead of dragging the robot's pose, and its deviation is read straight off the graph.
+
+Same simulated world, odometry and detector as the filter; 8 seeds per size, 5 moved columns per run:
+
+| True deviation | Caught: filter | Caught: graph | False alarms (both) | Pose RMSE: filter | Pose RMSE: graph |
+|---|---|---|---|---|---|
+| 2 cm | 0% | 3% | 0 | 1.3 cm | 0.9 cm |
+| 3 cm | 35% | 82% | 0 | 1.4 cm | 1.0 cm |
+| 4 cm | 90% | 100% | 0 | 1.5 cm | 1.0 cm |
+| 5 cm | 97% | 100% | 0 | 1.7 cm | 1.0 cm |
+
+Seed 0: deviation size error 8.8 mm (filter) vs 3.3 mm (graph).
+
+What changed: the filter's pose error grows as deviations grow (moved columns leak into the pose); the graph's stays at about 1 cm, because the robust prior separates "the robot is wrong" from "the column is wrong". The detection floor drops from about 4 cm to about 3 cm, close to 3x the detector noise.
+
+Limits: batch solve after the mission (about 8 s here), not real time; data association still comes from the filter front end; same idealised detector.
